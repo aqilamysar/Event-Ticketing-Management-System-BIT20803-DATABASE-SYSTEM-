@@ -6,28 +6,36 @@ use Illuminate\Support\Facades\DB;
 
 class ReportController extends Controller
 {
-    public function eventSummary($eventId)
+    public function eventSummary($id)
     {
-        $sales = DB::table('BOOKING')
-            ->join('BOOKING_DETAIL', 'BOOKING.booking_id', '=', 'BOOKING_DETAIL.booking_id')
-            ->join('TICKET_TYPE', 'BOOKING_DETAIL.ticket_type_id', '=', 'TICKET_TYPE.ticket_type_id')
-            ->where('TICKET_TYPE.event_id', $eventId)
-            ->where('BOOKING.booking_status', 'Confirmed')
-            ->selectRaw('COUNT(BOOKING_DETAIL.booking_detail_id) as tickets_sold, SUM(BOOKING_DETAIL.unit_price) as gross_revenue')
-            ->first();
+        $tiers = DB::table('TICKET_TYPE')
+            ->where('event_id', $id)
+            ->get();
 
-        $attendance = DB::table('BOOKING_DETAIL')
-            ->join('TICKET_TYPE', 'BOOKING_DETAIL.ticket_type_id', '=', 'TICKET_TYPE.ticket_type_id')
-            ->where('TICKET_TYPE.event_id', $eventId)
-            ->selectRaw("SUM(CASE WHEN ticket_status = 'Checked-In' THEN 1 ELSE 0 END) as checked_in_count")
-            ->first();
+        $ticketsSold = 0;
+        $grossRevenue = 0;
 
-        $tiers = DB::table('TICKET_TYPE')->where('event_id', $eventId)->get();
+        foreach ($tiers as $t) {
+            $sold = max(0, ($t->total_quota ?? 0) - ($t->available_quota ?? 0));
+            $ticketsSold += $sold;
+            $grossRevenue += ($sold * ($t->price ?? 0));
+        }
+
+        $checkedInCount = DB::table('BOOKING_DETAIL as bd')
+            ->join('TICKET_TYPE as tt', 'bd.ticket_type_id', '=', 'tt.ticket_type_id')
+            ->where('tt.event_id', $id)
+            ->where('bd.ticket_status', 'Checked-In')
+            ->count();
 
         return response()->json([
-            'sales' => $sales,
-            'attendance' => $attendance,
-            'tiers' => $tiers
+            'sales' => [
+                'tickets_sold'  => $ticketsSold,
+                'gross_revenue' => number_format($grossRevenue, 2, '.', ''),
+            ],
+            'attendance' => [
+                'checked_in_count' => $checkedInCount,
+            ],
+            'tiers' => $tiers,
         ]);
     }
 }
